@@ -32,6 +32,8 @@ This repository has two implementations of the same tasks:
 
 The observations, domain randomization, rewards and terminations are described in [MDP.md](MDP.md).
 
+For the Sprout residual impact-safety environments (DR + noisy observations) and all four `SafetyBellmanPPO` training modes (`lagrangian`, `safety_only`, `reward_only`, `naive_avg`), see [SAFETY_ENVS.md](SAFETY_ENVS.md). Sprout onboard sim2real contracts and perception runbooks are documented in [SPROUT_DEPLOYMENT.md](SPROUT_DEPLOYMENT.md), [SPROUT_SAFETY_RESIDUAL_DEPLOYMENT.md](SPROUT_SAFETY_RESIDUAL_DEPLOYMENT.md), [HUMAN_DETECTION_DEBUGGING.md](HUMAN_DETECTION_DEBUGGING.md), and [SIM2REAL_CHANGES_2026-12-07.md](SIM2REAL_CHANGES_2026-12-07.md).
+
 For sim-to-real deployment, please refer to
 the [motion_tracking_controller](https://github.com/HybridRobotics/motion_tracking_controller).
 
@@ -64,7 +66,7 @@ matching run on the CPU.
    The commands in this README run through `uv run`, which uses `.venv` without activating it and re-syncs it if
    `uv.lock` changed. You can also `source .venv/bin/activate` and drop the `uv run` prefix.
 
-4. Check the install. This should list the `Tracking-Flat-*` tasks:
+4. Check the install. This should list the `Tracking-Flat-*` and `Safety-*` tasks:
 
    ```bash
    uv run wbt-list-envs
@@ -81,7 +83,8 @@ matching run on the CPU.
 
 6. **Sprout only.** The Sprout model is not distributed with this repository. Unzip it to `~/sprout-model-v0.1.4`
    (the default) or to `source/whole_body_tracking_mjlab/whole_body_tracking_mjlab/assets/sprout` (gitignored), or set
-   `SPROUT_MODEL_DIR` to the folder that contains `sprout.xml`. G1 uses mjlab's built-in model and needs nothing extra.
+   `SPROUT_MODEL_DIR` to the folder that contains `robot.xml` (`fauna-lab`) or legacy `sprout.xml`. G1 uses mjlab's
+   built-in model and needs nothing extra.
 
 ### Tasks
 
@@ -94,6 +97,17 @@ matching run on the CPU.
 
 The G1 tasks have the same rewards, terminations, observations, randomization and PPO settings as the Isaac Lab
 configs. See [MDP.md](MDP.md) for details.
+
+#### Residual Safety Tasks (Sprout, DR + Noisy Obs)
+
+Each safety task runs a learned 50 Hz residual policy on top of a frozen `Tracking-Flat-Sprout-Wo-State-Estimation-v0` base tracker (`0.7 m/s` impact velocity threshold, full DR, delayed/noisy observations) and supports four `SafetyBellmanPPO` advantage-combination modes (`lagrangian`, `safety_only`, `reward_only`, `naive_avg`) — see [SAFETY_ENVS.md](SAFETY_ENVS.md) for details and benchmarks:
+
+| Task | Description |
+|---|---|
+| `Safety-Left-Jab-Residual-FOV-Sprout-v0` *(Primary)* | Left jab (`3.2 s`) with 6-DOF `60 kg` human proxy, ZED camera FOV gating (`110°×70°`, `[0.1, 3.0] m`), `10–22%` multiplicative obs noise, `1–2` step (`20–40 ms`) perception delay (`174`-dim actor / `334`-dim critic) |
+| `Safety-Arms-Raised-Residual-FOV-Sprout-v0` *(Primary)* | Upright arms-out hold (`5.0 s`) with 3-DOF translation-only incoming box (`10–35 kg` mass DR, `±15°` cone at `0.2–1.0 m/s`), same `174`-dim FOV-gated noisy/delayed actor, `340`-dim two-hand critic |
+| `Safety-Left-Jab-Residual-Sprout-v0` | Non-FOV DR left-jab task (`±0.01 m / ±0.02` uniform obs noise, `1–2` step delay, `171`-dim always-visible actor / `334`-dim critic) |
+| `Safety-Punch-Residual-Sprout-v0` | Non-FOV DR right-cross task (`2.4 s`, `±0.01 m / ±0.02` uniform obs noise, `1–2` step delay, `171`-dim always-visible actor / `334`-dim critic) |
 
 ## Motion Preprocessing
 
@@ -186,7 +200,7 @@ termination fires. The script reports whether it succeeded, plus the same tracki
 | `--start-frame`, `--num-frames` | Run part of the motion |
 | `--dr True` | Apply all of training's randomization: startup friction, CoM and encoder bias, the reset perturbation, observation noise, sampled delays and pushes |
 | `--push-scale 0.5` | Add training's pushes, with the velocity range scaled |
-| `--actuator-delay`, `--obs-delay` | Fixed delays (physics steps / policy steps) for terms trained with a random delay. Default: the middle of the trained range, rounded down (Sprout: 3 physics steps, no observation delay) |
+| `--actuator-delay`, `--obs-delay` | Fixed delays (physics steps / policy steps) for terms trained with a random delay. Default: the middle of the trained range, rounded down (Sprout: 1 physics step, no observation delay) |
 | `--stop-on-termination False` | Keep going after a termination, to watch the whole motion |
 | `--seed` | Seed for pushes and `--dr` |
 
@@ -226,13 +240,23 @@ uv run wbt-motion-match Tracking-Flat-Sprout-Wo-State-Estimation-v0 --motion-fil
 
 The Sprout tasks run the same MDP on the Sprout humanoid (27 joints). Sprout's joints are driven by the vendor's DC motor
 models ([`robots/sprout_motors.py`](source/whole_body_tracking_mjlab/whole_body_tracking_mjlab/robots/sprout_motors.py)):
-kp 32.5 / kd 1 on every joint, with per-motor effort limits, torque-speed curves and armature. The armature values are
-vendor guesses.
+kp 32.5 / kd 1 on every joint, with per-motor effort limits, torque-speed curves and `fauna-lab` armatures (`motor-xl`
+and `motor-l` use vendor measurements; `motor-m`/`s`/`xs` use estimated values).
 
-Joint commands reach the motors 2–5 physics steps (10–25 ms) late, with the delay resampled per environment on each reset
+Joint commands reach the motors 1–2 physics steps (5–10 ms) late, with the delay resampled per environment on each reset
 and every 4 s. The policy's sensor observations (anchor pose, IMU, joint position and velocity) are randomly 0 or 1 policy
-steps (0–20 ms) old. The action scale is a fixed 0.25 rad instead of BeyondMimic's `0.25 * effort / stiffness`, which
+steps (0–20 ms) old; in the FOV residual safety tasks, box pose/visibility observations carry an additional 1–2 policy-step
+(20–40 ms) perception lag. The action scale is a fixed 0.25 rad instead of BeyondMimic's `0.25 * effort / stiffness`, which
 would leave the 3.5 Nm neck-pitch, wrist-pitch and gripper motors only 0.027 rad. Pushes use half of G1's velocity range.
+
+Sprout uses the vendor foot/shoe collision meshes by default. To opt into G1-style foot contacts, add
+`--env.scene.entities.robot.foot-contact-model g1` to `wbt-train`. This replaces both collision meshes on each foot
+with seven 1 cm radius capsules, using G1's layout fitted to Sprout's shoe footprint and sole height. It uses G1's
+nominal friction (0.6) and contact solver parameters; training still randomizes foot friction over 0.3–1.2.
+Robot mass, inertia, visual meshes and motor settings are preserved. The setting is saved in the run's env config.
+For CPU evaluation of a policy trained this way, add `--sprout-foot-contact-model g1` to `wbt-sim2sim`.
+Existing policies should use their original contact model. The switch is experimental and does not establish
+that capsule contacts improve moonwalk tracking.
 
 ## Differences from the Isaac Lab Version
 
@@ -323,6 +347,14 @@ python scripts/rsl_rl/play.py --task=Tracking-Flat-G1-v0 --num_envs=2 --wandb_pa
 
 - **`source/whole_body_tracking_mjlab/whole_body_tracking_mjlab/tasks/tracking/mdp`**
   Re-exports mjlab's tracking MDP terms and adds `undesired_contacts`.
+
+- **`source/whole_body_tracking_mjlab/whole_body_tracking_mjlab/tasks/safety`**
+  Residual safety environments (`punch_safety_env_cfg.py`, `rl_cfg.py`), moving human proxy (`human_proxy.py`), substep
+  `ImpactMonitorSensor` (`sensors.py`), and safety MDP terms (`mdp/`). See [SAFETY_ENVS.md](SAFETY_ENVS.md).
+
+- **`source/whole_body_tracking_mjlab/whole_body_tracking_mjlab/rl`**
+  `SafetyBellmanPPO` (`lagrangian`, `safety_only`, `reward_only`, `naive_avg`), `SafetyRolloutStorage`, and
+  `SafetyResidualOnPolicyRunner`.
 
 - **`source/whole_body_tracking_mjlab/whole_body_tracking_mjlab/robots`**
   The Sprout model loader and DC motor models.

@@ -29,6 +29,7 @@ import tyro
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import mjlab
 from mjlab.actuator import BuiltinPositionActuatorCfg, DcMotorActuatorCfg, IdealPdActuatorCfg
@@ -51,6 +52,8 @@ ENTITY = "robot"
 class Sim2SimConfig:
     onnx_file: str
     """Exported policy (``logs/rsl_rl/<experiment>/<run>/<run>.onnx``). The reference motion is read from it."""
+    sprout_foot_contact_model: Literal["mesh", "g1"] = "mesh"
+    """Sprout foot colliders; must match the choice used during training."""
     start_frame: int = 0
     """Motion frame to start from."""
     num_frames: int | None = None
@@ -336,6 +339,14 @@ class Sim2Sim:
         # The training config holds the randomization that the play config removes.
         self.train_cfg = load_env_cfg(task_id, play=False)
         self.env_cfg = load_env_cfg(task_id, play=True)
+        if cfg.sprout_foot_contact_model != "mesh":
+            from whole_body_tracking_mjlab.robots.sprout import SproutEntityCfg
+
+            for env_cfg in (self.train_cfg, self.env_cfg):
+                robot_cfg = env_cfg.scene.entities[ENTITY]
+                if not isinstance(robot_cfg, SproutEntityCfg):
+                    raise ValueError("--sprout-foot-contact-model is only supported for Sprout tasks.")
+                robot_cfg.foot_contact_model = cfg.sprout_foot_contact_model
         self.env_cfg.scene.num_envs = 1
         self.model = Scene(self.env_cfg.scene, device="cpu").compile()
         self.env_cfg.sim.mujoco.apply(self.model)

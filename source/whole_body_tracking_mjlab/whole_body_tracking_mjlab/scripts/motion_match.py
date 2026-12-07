@@ -4,11 +4,11 @@ A ``MotionMatcher`` built from the training npz (e.g. the walking clip) turns th
 one frame per policy step. With ``--onnx-file`` the exported tracking policy follows that reference in CPU MuJoCo, built
 the same way as ``wbt-sim2sim`` (no randomization). Without it the reference is played back kinematically.
 
-Commands come from ``--commands`` (a schedule) or, in the ``--viewer`` without a schedule, the keyboard:
+Commands come from ``--commands`` (a schedule) or, with ``--viewer True`` and no schedule, the keyboard:
 up/down change the forward speed by 0.1 m/s, left/right the yaw rate by 0.25 rad/s, space stops.
 
     wbt-motion-match Tracking-Flat-Sprout-Wo-State-Estimation-v0 --motion-file walk1_subject1.npz \
-      --onnx-file logs/rsl_rl/sprout_flat/{run}/{run}.onnx --viewer
+      --onnx-file logs/rsl_rl/sprout_flat/{run}/{run}.onnx --viewer True
     wbt-motion-match ... --commands "0,0,0 2,0.6,0 8,0.4,0.8 14,-0.25,0 20,0,0" --duration 24 --video-file out.mp4
 """
 
@@ -46,7 +46,7 @@ class MotionMatchConfig:
     commands: str = ""
     """Command schedule: space-separated ``time,forward_speed,yaw_rate`` entries (s, m/s, rad/s), each held until the
     next, e.g. ``"0,0,0 2,0.6,0 8,0,1"``. Without one,
-    ``--viewer`` takes commands from the keyboard."""
+    ``--viewer True`` takes commands from the keyboard."""
     duration: float | None = None
     """Rollout length (s). Defaults to 3 s past the last scheduled command; keyboard control runs until the viewer
     closes."""
@@ -153,7 +153,7 @@ def _configure_camera(cam: mujoco.MjvCamera, env_cfg, body_id: int) -> None:
 def run_motion_match(task_id: str, cfg: MotionMatchConfig) -> dict:
     schedule = parse_schedule(cfg.commands)
     if not schedule and not cfg.viewer:
-        raise ValueError("Give a --commands schedule, or use --viewer for keyboard control.")
+        raise ValueError("Give a --commands schedule, or use --viewer True for keyboard control.")
 
     sim = None
     if cfg.onnx_file:

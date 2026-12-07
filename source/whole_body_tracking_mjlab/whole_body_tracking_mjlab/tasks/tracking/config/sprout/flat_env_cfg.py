@@ -1,5 +1,6 @@
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
+from mjlab.managers.reward_manager import RewardTermCfg as RewTerm
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 
 import whole_body_tracking_mjlab.tasks.tracking.mdp as mdp
@@ -47,6 +48,17 @@ def sprout_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     assert isinstance(joint_pos_action, JointPositionActionCfg)
     joint_pos_action.scale = SPROUT_ACTION_SCALE
 
+    # Give ankle-driven foot orientation its own term instead of averaging it over all tracked bodies.
+    cfg.rewards["motion_ankle_ori"] = RewTerm(
+        func=mdp.motion_relative_body_orientation_error_exp,
+        weight=0.0,
+        params={
+            "command_name": "motion",
+            "std": 0.4,
+            "body_names": ("left_foot_link", "right_foot_link"),
+        },
+    )
+
     for name in DELAYED_OBS_TERMS:
         cfg.observations["actor"].terms[name].delay_max_lag = 1
 
@@ -72,7 +84,9 @@ def sprout_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         "right_gripper_lower_link",
     )
 
-    cfg.events["physics_material"].params["asset_cfg"].geom_names = r"^(left|right)_foot_link_collision_[01]$"
+    cfg.events["physics_material"].params["asset_cfg"].geom_names = (
+        r"^(left|right)_(foot_link_collision_[0-9]+|foot[1-7]_collision)$"
+    )
     cfg.events["base_com"].params["asset_cfg"].body_names = ("torso_link",)
     push_params = cfg.events["push_robot"].params
     push_params["velocity_range"] = {
