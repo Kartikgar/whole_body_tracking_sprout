@@ -24,11 +24,16 @@ from mjlab.sensor import ContactMatch
 from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg
 from mjlab.terrains import TerrainEntityCfg
-from mjlab.utils.lab_api.math import quat_apply, quat_from_euler_xyz, subtract_frame_transforms
+from mjlab.utils.lab_api.math import quat_apply, quat_apply_inverse, quat_from_euler_xyz, subtract_frame_transforms
 
 import whole_body_tracking_mjlab  # noqa: F401
 from whole_body_tracking_mjlab.rl import (
+    OPP_CURRENT,
+    OPP_RANDOM,
+    OPP_ZERO,
+    OpponentLeaderboard,
     SafetyBellmanPPO,
+    SafetyBellmanPPO2P,
     SafetyResidualOnPolicyRunner,
     SafetyRolloutStorage,
 )
@@ -1374,6 +1379,289 @@ class SafetyPunchFovObservationTest(unittest.TestCase):
         pos_frac = float((signed_rel > 0.0).float().mean().item())
         self.assertGreater(pos_frac, 0.45)
         self.assertLess(pos_frac, 0.55)
+
+
+class SafetyBellmanPPO2PTest(unittest.TestCase):
+    def _build_alg_2p(
+        self,
+        num_envs: int = 16,
+        ctrl_dim: int = 4,
+        dstb_dim: int = 2,
+        dstb_pretrain_rollouts: int = 2,
+        ctrl_rollouts_per_cycle: int = 2,
+        dstb_rollouts_per_cycle: int = 1,
+        leaderboard_freq_cycles: int = 1,
+    ) -> tuple[SafetyBellmanPPO2P, _DummySafetyVecEnv]:
+        env = _DummySafetyVecEnv(
+            num_envs=num_envs,
+            actor_dim=12,
+            critic_dim=18,
+            num_actions=ctrl_dim + dstb_dim,
+            device="cpu",
+        )
+        obs = env.get_observations()
+        obs_groups = {
+            "actor": ["actor"],
+            "critic": ["critic"],
+            "safety_critic": ["critic"],
+            "dstb_actor": ["critic"],
+            "dstb_critic": ["critic"],
+        }
+        actor = MLPModel(
+            obs,
+            obs_groups,
+            "actor",
+            ctrl_dim,
+            hidden_dims=(32, 32),
+            distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.2, "std_type": "log", "std_range": (0.01, 0.5)},
+        )
+        critic = MLPModel(obs, obs_groups, "critic", 1, hidden_dims=(32, 32))
+        safety_critic = MLPModel(obs, obs_groups, "safety_critic", 1, hidden_dims=(32, 32))
+        dstb_actor = MLPModel(
+            obs,
+            obs_groups,
+            "dstb_actor",
+            dstb_dim,
+            hidden_dims=(32, 32),
+            distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.5, "std_type": "log", "std_range": (0.05, 1.0)},
+        )
+        dstb_safety_critic = MLPModel(obs, obs_groups, "dstb_critic", 1, hidden_dims=(32, 32))
+        ctrl_storage = SafetyRolloutStorage("rl", num_envs, 8, obs, [ctrl_dim], device="cpu")
+        dstb_storage = SafetyRolloutStorage("rl", num_envs, 8, obs, [dstb_dim], device="cpu")
+        alg = SafetyBellmanPPO2P(
+            actor=actor,
+            critic=critic,
+            safety_critic=safety_critic,
+            storage=ctrl_storage,
+            dstb_actor=dstb_actor,
+            dstb_safety_critic=dstb_safety_critic,
+            dstb_storage=dstb_storage,
+            ctrl_action_dim=ctrl_dim,
+            dstb_action_dim=dstb_dim,
+            dstb_pretrain_rollouts=dstb_pretrain_rollouts,
+            ctrl_rollouts_per_cycle=ctrl_rollouts_per_cycle,
+            dstb_rollouts_per_cycle=dstb_rollouts_per_cycle,
+            leaderboard_freq_cycles=leaderboard_freq_cycles,
+            num_slices=4,
+            save_top_k_ctrl=2,
+            save_top_k_dstb=2,
+            num_learning_epochs=2,
+            num_mini_batches=2,
+            learning_rate=1e-3,
+            dstb_learning_rate=5e-4,
+            dstb_entropy_coef=0.005,
+            safety_gamma=0.95,
+            safety_lam=0.95,
+            device="cpu",
+        )
+        return alg, env
+
+    def test_opponent_leaderboard_scoring_pruning_and_sampling(self) -> None:
+        lb = OpponentLeaderboard(save_top_k_ctrl=2, save_top_k_dstb=2, softmax_rationality=5.0, seed=42)
+        m1 = torch.nn.Linear(4, 2)
+        m2 = torch.nn.Linear(4, 2)
+        m3 = torch.nn.Linear(4, 2)
+
+        # Archive first dstb (weak: ctrl safe rate 0.90)
+        lb.ema_score(-1, lb.board.shape[1] - 2, 0.90)
+        lb.prune(step=10, dstb_actor=m1)
+        self.assertEqual(lb.dstb_steps, [10])
+
+        # Archive second dstb (strong: ctrl safe rate 0.10)
+        lb.board[-1, -2] = 0.10
+        lb.prune(step=20, dstb_actor=m2)
+        self.assertEqual(lb.dstb_steps, [10, 20])
+
+        # Third dstb (stronger than m1: ctrl safe rate 0.25) evicts m1 (slot 0)
+        lb.board[-1, -2] = 0.25
+        lb.prune(step=30, dstb_actor=m3)
+        self.assertEqual(lb.dstb_steps, [30, 20])
+
+        # Slices 0 and 1 are always ZERO and RANDOM; stronger dstb (slot 1, score 0.10) sampled most often.
+        counts = {0: 0, 1: 0, OPP_CURRENT: 0}
+        for _ in range(200):
+            slices = lb.sample_dstb_slices(6)
+            self.assertEqual(slices[0], OPP_ZERO)
+            self.assertEqual(slices[1], OPP_RANDOM)
+            for s in slices[2:]:
+                counts[s] += 1
+        self.assertGreater(counts[1], counts[0])
+
+        # Round-trip state_dict preserves archive and board.
+        sd = lb.state_dict()
+        lb2 = OpponentLeaderboard(save_top_k_ctrl=2, save_top_k_dstb=2, softmax_rationality=5.0, seed=0)
+        lb2.load_state_dict(sd)
+        self.assertEqual(lb2.dstb_steps, [30, 20])
+        np.testing.assert_allclose(np.nan_to_num(lb2.board), np.nan_to_num(lb.board))
+
+    def test_phase_alternation_parameter_isolation_and_save_load(self) -> None:
+        alg, env = self._build_alg_2p(
+            num_envs=16,
+            ctrl_dim=4,
+            dstb_dim=2,
+            dstb_pretrain_rollouts=1,
+            ctrl_rollouts_per_cycle=2,
+            dstb_rollouts_per_cycle=1,
+            leaderboard_freq_cycles=1,
+        )
+        # Expected phase sequence: 0=dstb (pretrain), 1=dstb, 2=ctrl, 3=ctrl, 4=dstb, 5=ctrl
+        expected_phases = ["dstb", "dstb", "ctrl", "ctrl", "dstb", "ctrl"]
+        self.assertEqual([alg._phase_for_rollout(i) for i in range(6)], expected_phases)
+
+        obs = env.get_observations()
+        for idx, exp_phase in enumerate(expected_phases):
+            self.assertEqual(alg.current_phase(), exp_phase)
+            ctrl_before = [p.detach().clone() for p in alg.actor.parameters()]
+            dstb_before = [p.detach().clone() for p in alg.dstb_actor.parameters()]
+            lam_before = alg.lagrangian
+
+            for step_i in range(8):
+                env.next_safety_cost = torch.full((16,), 1.5 if step_i == 5 else 0.0)
+                actions = alg.act(obs)
+                self.assertEqual(actions.shape, (16, 6))
+                next_obs, rewards, dones, extras = env.step(actions)
+                if step_i == 7:
+                    dones = torch.ones(16, dtype=torch.long)
+                    extras["time_outs"] = torch.ones(16, dtype=torch.bool)
+                alg.process_env_step(next_obs, rewards, dones, extras)
+                obs = next_obs
+
+            alg.compute_returns(obs)
+            losses = alg.update()
+            self.assertEqual(losses["adv2p_phase_is_dstb"], float(exp_phase == "dstb"))
+            for v in losses.values():
+                self.assertTrue(torch.isfinite(torch.tensor(v)))
+
+            ctrl_changed = any(not torch.equal(p0, p1) for p0, p1 in zip(ctrl_before, alg.actor.parameters(), strict=True))
+            dstb_changed = any(
+                not torch.equal(p0, p1) for p0, p1 in zip(dstb_before, alg.dstb_actor.parameters(), strict=True)
+            )
+            if exp_phase == "dstb":
+                self.assertFalse(ctrl_changed, f"ctrl actor changed during dstb rollout {idx}")
+                self.assertTrue(dstb_changed, f"dstb actor did not update during dstb rollout {idx}")
+                self.assertEqual(alg.lagrangian, lam_before)
+            else:
+                self.assertTrue(ctrl_changed, f"ctrl actor did not update during ctrl rollout {idx}")
+                self.assertFalse(dstb_changed, f"dstb actor changed during ctrl rollout {idx}")
+
+        # After completing cycle 1 (rollout 4 -> _rollouts_done == 4 == pretrain(1) + cycle_len(3)),
+        # leaderboard must have archived at least 1 disturbance checkpoint.
+        assert alg._leaderboard is not None
+        self.assertGreaterEqual(alg._leaderboard.num_archived_dstb, 1)
+
+        # Save/load full round-trip + actor-only 1P compatibility.
+        saved = alg.save()
+        alg2, _ = self._build_alg_2p()
+        alg2.load(saved, load_cfg=None, strict=True)
+        self.assertEqual(alg2._rollouts_done, alg._rollouts_done)
+        assert alg2._leaderboard is not None
+        self.assertEqual(alg2._leaderboard.dstb_steps, alg._leaderboard.dstb_steps)
+        for p1, p2 in zip(alg.dstb_actor.parameters(), alg2.dstb_actor.parameters(), strict=True):
+            torch.testing.assert_close(p1, p2)
+
+        alg3, _ = self._build_alg_2p()
+        alg3.load(saved, load_cfg={"actor": True}, strict=True)
+        for p1, p2 in zip(alg.actor.parameters(), alg3.actor.parameters(), strict=True):
+            torch.testing.assert_close(p1, p2)
+
+    @unittest.skipUnless(LEFT_JAB_CKPT.exists() and LEFT_JAB_MOTION.exists(), "Left-jab assets not found")
+    def test_adv2p_env_physics_bounds_and_short_training_run(self) -> None:
+        task_id = "Safety-Left-Jab-Residual-FOV-Adv2P-Sprout-v0"
+        self.assertIn(task_id, list_tasks())
+        env_cfg = load_env_cfg(task_id)
+        rl_cfg = load_rl_cfg(task_id)
+        self.assertGreater(len(yaml.dump(asdict(env_cfg))), 100)
+        self.assertIn("dstb_actor", yaml.dump(asdict(rl_cfg)))
+
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        env_cfg.scene.num_envs = 16
+        env_cfg.events.pop("push_robot", None)
+        env = ManagerBasedRlEnv(cfg=env_cfg, device=device)
+        try:
+            self.assertEqual(env.action_manager.total_action_dim, 29)
+            obs, _ = env.reset()
+            self.assertEqual(obs["actor"].shape, (16, 174))
+            self.assertEqual(obs["critic"].shape, (16, 334))
+
+            # Verify residual_action_l2 ignores the 2-dim disturbance slice.
+            a_test = torch.zeros((16, 29), device=device)
+            a_test[:, 27:] = 1.0
+            env.action_manager.process_action(a_test)
+            self.assertEqual(float(residual_action_l2(env).abs().max().item()), 0.0)
+
+            # Verify bounded speed, live-torso keep-out, and front-sector barrier under full adversarial push.
+            robot = env.scene["robot"]
+            torso_idx = robot.body_names.index("torso_link")
+            human = env.scene["human_proxy"]
+            clear_mask = getattr(env, "_human_proxy_clear_mask")
+            # Force non-clear spawn at r=0.62 m in front-left of live torso.
+            clear_mask[:] = False
+            torso_xy0 = robot.data.body_link_pos_w[:, torso_idx, :2]
+            h_state = human.data.default_root_state.clone()
+            h_state[:, 0] = torso_xy0[:, 0] + 0.45
+            h_state[:, 1] = torso_xy0[:, 1] + 0.45
+            h_state[:, 2] = env.scene.env_origins[:, 2] + 0.88
+            h_state[:, 7:] = 0.0
+            human.write_root_state_to_sim(h_state)
+            env.sim.forward()
+
+            # Steer straight backward/inward (-X, -Y) toward and behind the live torso for 40 steps (0.8 s).
+            act_inward = torch.zeros((16, 29), device=device)
+            act_inward[:, 27] = -1.0
+            act_inward[:, 28] = -0.6
+            max_speed_seen = 0.0
+            min_dist_seen = 10.0
+            min_xb_seen = 10.0
+            for _ in range(40):
+                env.step(act_inward)
+                torso_pos = robot.data.body_link_pos_w[:, torso_idx]
+                torso_quat = robot.data.body_link_quat_w[:, torso_idx]
+                rel_xy = human.data.root_link_pos_w[:, :2] - torso_pos[:, :2]
+                dist = torch.linalg.norm(rel_xy, dim=-1)
+                speed = torch.linalg.norm(human.data.root_link_lin_vel_w[:, :2], dim=-1)
+                rel_b = quat_apply_inverse(torso_quat, human.data.root_link_pos_w - torso_pos)
+                min_dist_seen = min(min_dist_seen, float(dist.min().item()))
+                max_speed_seen = max(max_speed_seen, float(speed.max().item()))
+                min_xb_seen = min(min_xb_seen, float(rel_b[:, 0].min().item()))
+
+            # Live-torso keep-out keeps proxy outside torso core, capped near max_speed (1.15 m/s),
+            # and front-sector barrier prevents steering behind Sprout's back (x_b < 0).
+            self.assertGreater(min_dist_seen, 0.44)
+            self.assertLess(max_speed_seen, 1.35)
+            self.assertGreater(min_xb_seen, -0.08)
+
+            # End-to-end runner smoke test across dstb pretrain -> dstb -> ctrl + ONNX export + inference policy.
+            vec_env = RslRlVecEnvWrapper(env, clip_actions=rl_cfg.clip_actions)
+            train_cfg = asdict(rl_cfg)
+            train_cfg["num_steps_per_env"] = 8
+            train_cfg["max_iterations"] = 5
+            train_cfg["save_interval"] = 100
+            train_cfg["logger"] = "tensorboard"
+            train_cfg["algorithm"]["dstb_pretrain_rollouts"] = 1
+            train_cfg["algorithm"]["dstb_rollouts_per_cycle"] = 1
+            train_cfg["algorithm"]["ctrl_rollouts_per_cycle"] = 2
+            train_cfg["algorithm"]["leaderboard_freq_cycles"] = 1
+            train_cfg["algorithm"]["num_slices"] = 4
+            train_cfg["algorithm"]["num_learning_epochs"] = 2
+            train_cfg["algorithm"]["num_mini_batches"] = 2
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                runner = SafetyResidualOnPolicyRunner(vec_env, train_cfg, log_dir=tmpdir, device=device)
+                runner.learn(num_learning_iterations=5, init_at_random_ep_len=False)
+                ckpt_path = Path(tmpdir) / "model_4.pt"
+                runner.save(str(ckpt_path))
+                self.assertTrue(ckpt_path.exists())
+                onnx_files = list(Path(tmpdir).glob("*.onnx"))
+                self.assertEqual(len(onnx_files), 1)
+                # Deployed inference policy outputs 29-dim padded action for Adv2P play env,
+                # while raw alg.get_policy() outputs 27-dim residual action for 1P/ONNX.
+                inf_obs = vec_env.get_observations()
+                self.assertEqual(runner.alg.get_policy()(inf_obs).shape, (16, 27))
+                inf_out = runner.get_inference_policy(device=device)(inf_obs)
+                self.assertEqual(inf_out.shape, (16, 29))
+                self.assertEqual(float(inf_out[:, 27:].abs().max().item()), 0.0)
+        finally:
+            env.close()
 
 
 if __name__ == "__main__":

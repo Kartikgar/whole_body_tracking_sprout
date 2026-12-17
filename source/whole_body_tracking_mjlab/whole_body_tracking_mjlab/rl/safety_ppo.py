@@ -50,6 +50,9 @@ class SafetyBellmanPPO(PPO):
         lagrangian_max: float = 15.0,
         safety_threshold: float = 0.0,
         safety_adv_std_floor: float = 0.5,
+        fall_termination_safety_cost: float = 1.0,
+        residual_kl_coef: float = 0.0,
+        residual_kl_prior_std: float = 0.2,
         residual_init_gain: float | None = 0.01,
         advantage_combination_mode: str = "lagrangian",
         # RND / Symmetry / Multi-GPU parameters
@@ -121,6 +124,11 @@ class SafetyBellmanPPO(PPO):
         self.lagrangian_max = float(lagrangian_max)
         self.safety_threshold = float(safety_threshold)
         self.safety_adv_std_floor = float(safety_adv_std_floor)
+        self.fall_termination_safety_cost = float(fall_termination_safety_cost)
+        self.residual_kl_coef = float(residual_kl_coef)
+        self.residual_kl_prior_std = float(residual_kl_prior_std)
+        if self.residual_kl_coef > 0.0 and self.residual_kl_prior_std <= 0.0:
+            raise ValueError("residual_kl_prior_std must be > 0 when residual_kl_coef > 0.")
         self._last_safety_return_mean = 0.0
         self._last_safety_cost_max = 0.0
 
@@ -161,6 +169,17 @@ class SafetyBellmanPPO(PPO):
             time_outs_tensor = torch.zeros_like(rewards, dtype=torch.float32, device=self.device)
         else:
             time_outs_tensor = time_outs.to(self.device, dtype=torch.float32).clone()
+
+        if self.fall_termination_safety_cost > 0.0:
+            terminated_mask = (dones.to(self.device, dtype=torch.float32) * (1.0 - time_outs_tensor)) > 0.5
+            safety_cost_tensor = torch.where(
+                terminated_mask,
+                torch.maximum(
+                    safety_cost_tensor,
+                    torch.full_like(safety_cost_tensor, self.fall_termination_safety_cost),
+                ),
+                safety_cost_tensor,
+            )
 
         self.transition.safety_costs = safety_cost_tensor
         self.transition.time_outs = time_outs_tensor
@@ -222,6 +241,7 @@ class SafetyBellmanPPO(PPO):
         mean_safety_value_loss = 0.0
         mean_surrogate_loss = 0.0
         mean_entropy = 0.0
+        mean_residual_kl = 0.0
         mean_rnd_loss = 0.0 if self.rnd else None
         mean_symmetry_loss = 0.0 if self.symmetry else None
         valid_updates = 0
@@ -333,6 +353,19 @@ class SafetyBellmanPPO(PPO):
                 safety_value_loss = (batch.safety_returns - safety_values).pow(2).mean()
 
             loss = surrogate_loss - self.entropy_coef * entropy.mean()
+            if self.residual_kl_coef > 0.0:
+                res_mean = self.actor.output_mean[:original_batch_size]
+                res_std = self.actor.output_std[:original_batch_size].clamp(min=1e-6)
+                prior_std = self.residual_kl_prior_std
+                prior_var = prior_std * prior_std
+                residual_kl = (
+                    torch.log(prior_std / res_std)
+                    + (res_std.pow(2) + res_mean.pow(2)) / (2.0 * prior_var)
+                    - 0.5
+                ).sum(dim=-1).mean()
+                loss = loss + self.residual_kl_coef * residual_kl
+            else:
+                residual_kl = None
             if self.advantage_combination_mode != "safety_only":
                 loss = loss + self.value_loss_coef * value_loss
             if self.advantage_combination_mode != "reward_only":
@@ -384,6 +417,8 @@ class SafetyBellmanPPO(PPO):
             mean_safety_value_loss += safety_value_loss.item()
             mean_surrogate_loss += surrogate_loss.item()
             mean_entropy += entropy.mean().item()
+            if residual_kl is not None:
+                mean_residual_kl += residual_kl.item()
             if mean_rnd_loss is not None and rnd_loss is not None:
                 mean_rnd_loss += rnd_loss.item()
             if mean_symmetry_loss is not None:
@@ -394,6 +429,7 @@ class SafetyBellmanPPO(PPO):
         mean_safety_value_loss /= denom
         mean_surrogate_loss /= denom
         mean_entropy /= denom
+        mean_residual_kl /= denom
         if mean_rnd_loss is not None:
             mean_rnd_loss /= denom
         if mean_symmetry_loss is not None:
@@ -424,6 +460,8 @@ class SafetyBellmanPPO(PPO):
             "lagrangian": self.lagrangian,
             "safety_return_mean": safety_violation_metric,
         }
+        if self.residual_kl_coef > 0.0:
+            loss_dict["residual_kl"] = mean_residual_kl
         if self.rnd and mean_rnd_loss is not None:
             loss_dict["rnd"] = mean_rnd_loss
         if self.symmetry and mean_symmetry_loss is not None:

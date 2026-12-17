@@ -457,6 +457,67 @@ def sprout_left_jab_safety_fov_no_dr_env_cfg(play: bool = False) -> ManagerBased
     return cfg
 
 
+def sprout_left_jab_safety_fov_pelvis_bound_env_cfg(
+    play: bool = False,
+    pelvis_threshold: float = 0.30,
+) -> ManagerBasedRlEnvCfg:
+    """FOV-gated left-jab variant adding a 30 cm global pelvis-deviation safety cost & termination."""
+    cfg = sprout_left_jab_safety_fov_env_cfg(play=play)
+    cfg.terminations["pelvis_pos"] = DoneTerm(
+        func=safety_mdp.bad_body_global_pos,
+        params={
+            "command_name": "motion",
+            "body_name": "pelvis_link",
+            "threshold": pelvis_threshold,
+        },
+    )
+    cfg.events["record_safety_signal"].params["pelvis_pos_threshold"] = pelvis_threshold
+    cfg.events["record_safety_signal"].params["pelvis_body_name"] = "pelvis_link"
+    cfg.events["record_safety_signal"].params["pelvis_violation_base_cost"] = 1.0
+    return cfg
+
+
+def sprout_left_jab_safety_fov_adv2p_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    """Two-player adversarial FOV-gated left-jab task with bounded human-proxy XY steering.
+
+    Augments ``Safety-Left-Jab-Residual-FOV-Sprout-v0`` with a 2-DOF adversarial disturbance
+    action (``human_proxy_dstb``) that applies bounded horizontal acceleration forces to
+    ``human_proxy`` while preserving human speed bounds (<= 1.15 m/s), robot-torso keep-out
+    (>= 0.48 m), and untouched clear episodes. When ``human_proxy_dstb == 0``, physics are
+    identical to the nominal 1P task.
+    """
+    cfg = sprout_left_jab_safety_fov_env_cfg(play=play)
+    cfg.actions["human_proxy_dstb"] = safety_mdp.HumanProxySteeringActionCfg(
+        entity_name="human_proxy",
+        body_name="human_proxy",
+        robot_entity_name="robot",
+        keepout_follow_robot_body="torso_link",
+        max_accel=2.5,
+        max_speed=1.15,
+        vel_brake_gain=8.0,
+        keepout_center_xy=(0.12, 0.02),
+        keepout_radius=0.48,
+        keepout_margin=0.08,
+        keepout_repulse_stiffness=60.0,
+        keepout_repulse_damping=12.0,
+        front_barrier_enabled=True,
+        front_azimuth_min_deg=-55.0,
+        front_azimuth_max_deg=85.0,
+        front_barrier_margin=0.08,
+        front_repulse_stiffness=30.0,
+        front_repulse_damping=8.0,
+        front_max_repulse_accel=4.5,
+        max_total_accel=8.0,
+        respect_clear_episodes=True,
+    )
+    cfg.metrics["dstb_action_norm"] = MetricTerm(
+        func=safety_mdp.residual_action_norm,
+        params={"action_name": "human_proxy_dstb"},
+        reduce="mean",
+    )
+    return cfg
+
+
 def sprout_arms_raised_safety_fov_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     """Sprout hands-in-front (arms raised) with ZED FOV-gated, 1-2 step delayed, noisy actor box observations.
 

@@ -1,0 +1,97 @@
+seed: 42
+num_steps_per_env: 24
+max_iterations: 15000
+obs_groups:
+  actor: !!python/tuple
+  - actor
+  critic: !!python/tuple
+  - critic
+  safety_critic: !!python/tuple
+  - critic
+save_interval: 500
+experiment_name: sprout_left_jab_safety
+run_name: E1_jab_left_residual_faunalab_fov_delay1_2_aresl2_0p1_safetyonly_fallcost1_reskl0p001_15k
+logger: wandb
+wandb_project: sprout_punch_safety
+wandb_tags: !!python/tuple []
+resume: false
+load_run: .*
+load_checkpoint: model_.*.pt
+clip_actions: null
+upload_model: true
+class_name: OnPolicyRunner
+actor:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: true
+  cnn_cfg: null
+  distribution_cfg:
+    class_name: GaussianDistribution
+    init_std: 0.2
+    std_type: log
+    std_range: !!python/tuple
+    - 0.01
+    - 0.5
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel
+critic:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: true
+  cnn_cfg: null
+  distribution_cfg: null
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel
+algorithm:
+  num_learning_epochs: 5
+  num_mini_batches: 4
+  learning_rate: 0.0003
+  schedule: adaptive
+  gamma: 0.99
+  lam: 0.95
+  entropy_coef: 0.0005
+  desired_kl: 0.01
+  max_grad_norm: 1.0
+  value_loss_coef: 1.0
+  use_clipped_value_loss: true
+  clip_param: 0.2
+  normalize_advantage_per_mini_batch: false
+  optimizer: adam
+  share_cnn_encoders: false
+  class_name: whole_body_tracking_mjlab.rl.safety_ppo:SafetyBellmanPPO
+  safety_gamma: 0.99
+  safety_lam: 0.95
+  safety_value_loss_coef: 1.0
+  lagrangian_init: 1.0
+  lagrangian_lr: 0.05
+  lagrangian_max: 15.0
+  safety_threshold: 0.0
+  safety_adv_std_floor: 0.5
+  fall_termination_safety_cost: 1.0
+  residual_kl_coef: 0.001
+  residual_kl_prior_std: 0.2
+  residual_init_gain: 0.01
+  advantage_combination_mode: safety_only
+safety_critic:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: true
+  cnn_cfg: null
+  distribution_cfg: null
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel

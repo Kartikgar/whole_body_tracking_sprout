@@ -38,8 +38,10 @@ def contact_occurred(env: ManagerBasedRlEnv, sensor_name: str = "human_impact") 
     return sensor.data.step_contact_detected.float()
 
 
-def residual_action_norm(env: ManagerBasedRlEnv) -> torch.Tensor:
-    return torch.norm(env.action_manager.action, dim=-1)
+def residual_action_norm(env: ManagerBasedRlEnv, action_name: str = "joint_pos") -> torch.Tensor:
+    action_manager = env.action_manager
+    a_res = action_manager.get_term(action_name).raw_action if hasattr(action_manager, "get_term") else action_manager.action
+    return torch.norm(a_res, dim=-1)
 
 
 def free_body_fov_visible(

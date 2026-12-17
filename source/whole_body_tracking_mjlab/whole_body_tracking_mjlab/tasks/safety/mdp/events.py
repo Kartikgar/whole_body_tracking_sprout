@@ -103,6 +103,13 @@ def reset_human_proxy_state(
     stand_mask = (u >= clear_prob + stationary_prob) & (u < clear_prob + stationary_prob + standing_front_prob)
     mov_mask = ~(clear_mask | stat_mask | stand_mask)
 
+    if hasattr(env, "num_envs"):
+        existing_clear = getattr(env, "_human_proxy_clear_mask", None)
+        if existing_clear is None or existing_clear.shape != (env.num_envs,):
+            existing_clear = torch.zeros(env.num_envs, dtype=torch.bool, device=device)
+            setattr(env, "_human_proxy_clear_mask", existing_clear)
+        existing_clear[env_ids] = clear_mask
+
     # 1) Clear / out-of-reach free body (never enters the keep-out zone or punch envelope).
     n_clear = int(clear_mask.sum().item())
     if n_clear > 0:
@@ -565,6 +572,10 @@ def record_safety_signal(
     sensor_name: str = "human_impact",
     impact_velocity_threshold: float = 0.7,
     violation_base_cost: float = 1.0,
+    pelvis_pos_threshold: float | None = None,
+    pelvis_body_name: str = "pelvis_link",
+    pelvis_violation_base_cost: float = 1.0,
+    command_name: str = "motion",
 ) -> None:
     """Capture pre-reset step impact velocity, force, and safety violation cost into env.extras."""
     del env_ids  # EventManager calls mode="step" with env_ids=None.
@@ -581,6 +592,23 @@ def record_safety_signal(
         violation_base_cost + (v_imp - impact_velocity_threshold),
         torch.zeros_like(v_imp),
     )
+
+    if pelvis_pos_threshold is not None and pelvis_pos_threshold > 0.0:
+        command = env.command_manager.get_term(command_name)
+        body_idx = command.cfg.body_names.index(pelvis_body_name)
+        pelvis_err = torch.norm(
+            command.body_pos_w[:, body_idx] - command.robot_body_pos_w[:, body_idx],
+            dim=-1,
+        )
+        pelvis_unsafe = pelvis_err > pelvis_pos_threshold
+        pelvis_cost = torch.where(
+            pelvis_unsafe,
+            pelvis_violation_base_cost + (pelvis_err - pelvis_pos_threshold),
+            torch.zeros_like(pelvis_err),
+        )
+        safety_cost = torch.maximum(safety_cost, pelvis_cost)
+        env.extras["pelvis_pos_error"] = pelvis_err.clone()
+        env.extras["pelvis_terminated"] = pelvis_unsafe.clone()
 
     env.extras["safety_cost"] = safety_cost.clone()
     env.extras["safety_terminated"] = unsafe.clone()

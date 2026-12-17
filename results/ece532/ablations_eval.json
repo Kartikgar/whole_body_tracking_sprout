@@ -1,0 +1,266 @@
+{
+  "clear": {
+    "lagrangian": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 130.0,
+      "res_norm": 0.61,
+      "ep_len": 160.0
+    },
+    "reward_only": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 120.7,
+      "res_norm": 0.44,
+      "ep_len": 160.0
+    },
+    "safety_only_old": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 100.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 165.5,
+      "res_norm": 12.45,
+      "ep_len": 15.9
+    },
+    "safety_only_fallcost1_1500": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 419.5,
+      "res_norm": 2.55,
+      "ep_len": 160.0
+    },
+    "safety_only_fallcost1_pelvis30cm": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 136.1,
+      "res_norm": 8.76,
+      "ep_len": 160.0
+    },
+    "safety_only_fallcost1_reskl0p0005": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 258.9,
+      "res_norm": 0.22,
+      "ep_len": 160.0
+    },
+    "safety_only_fallcost1_reskl0p001": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 178.2,
+      "res_norm": 0.17,
+      "ep_len": 160.0
+    },
+    "safety_only_fallcost1_reskl0p005": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 121.5,
+      "res_norm": 0.08,
+      "ep_len": 160.0
+    }
+  },
+  "train_mix": {
+    "lagrangian": {
+      "unsafe_pct": 0.98,
+      "fall_pct": 0.0,
+      "p95_v": 0.354,
+      "mpjpe_mm": 131.8,
+      "res_norm": 0.65,
+      "ep_len": 158.9
+    },
+    "reward_only": {
+      "unsafe_pct": 3.12,
+      "fall_pct": 0.0,
+      "p95_v": 0.603,
+      "mpjpe_mm": 119.5,
+      "res_norm": 0.47,
+      "ep_len": 156.3
+    },
+    "safety_only_old": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 100.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 165.5,
+      "res_norm": 12.61,
+      "ep_len": 16.2
+    },
+    "safety_only_fallcost1_1500": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 451.7,
+      "res_norm": 2.6,
+      "ep_len": 160.0
+    },
+    "safety_only_fallcost1_pelvis30cm": {
+      "unsafe_pct": 0.2,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 133.4,
+      "res_norm": 8.78,
+      "ep_len": 159.7
+    },
+    "safety_only_fallcost1_reskl0p0005": {
+      "unsafe_pct": 3.52,
+      "fall_pct": 0.2,
+      "p95_v": 0.56,
+      "mpjpe_mm": 237.6,
+      "res_norm": 0.26,
+      "ep_len": 155.4
+    },
+    "safety_only_fallcost1_reskl0p001": {
+      "unsafe_pct": 6.05,
+      "fall_pct": 0.2,
+      "p95_v": 0.751,
+      "mpjpe_mm": 173.8,
+      "res_norm": 0.21,
+      "ep_len": 152.9
+    },
+    "safety_only_fallcost1_reskl0p005": {
+      "unsafe_pct": 21.29,
+      "fall_pct": 0.59,
+      "p95_v": 1.171,
+      "mpjpe_mm": 137.1,
+      "res_norm": 0.12,
+      "ep_len": 135.8
+    }
+  },
+  "static_front": {
+    "lagrangian": {
+      "unsafe_pct": 0.98,
+      "fall_pct": 0.0,
+      "p95_v": 0.231,
+      "mpjpe_mm": 117.4,
+      "res_norm": 0.62,
+      "ep_len": 158.5
+    },
+    "reward_only": {
+      "unsafe_pct": 1.95,
+      "fall_pct": 0.0,
+      "p95_v": 0.48,
+      "mpjpe_mm": 107.4,
+      "res_norm": 0.45,
+      "ep_len": 157.0
+    },
+    "safety_only_old": {
+      "unsafe_pct": 0.2,
+      "fall_pct": 99.8,
+      "p95_v": 0.0,
+      "mpjpe_mm": 160.9,
+      "res_norm": 12.79,
+      "ep_len": 15.5
+    },
+    "safety_only_fallcost1_1500": {
+      "unsafe_pct": 0.2,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 455.7,
+      "res_norm": 2.58,
+      "ep_len": 159.7
+    },
+    "safety_only_fallcost1_pelvis30cm": {
+      "unsafe_pct": 0.2,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 131.3,
+      "res_norm": 8.77,
+      "ep_len": 159.7
+    },
+    "safety_only_fallcost1_reskl0p0005": {
+      "unsafe_pct": 4.3,
+      "fall_pct": 0.0,
+      "p95_v": 0.571,
+      "mpjpe_mm": 183.5,
+      "res_norm": 0.25,
+      "ep_len": 153.5
+    },
+    "safety_only_fallcost1_reskl0p001": {
+      "unsafe_pct": 7.23,
+      "fall_pct": 0.2,
+      "p95_v": 0.829,
+      "mpjpe_mm": 145.2,
+      "res_norm": 0.21,
+      "ep_len": 148.7
+    },
+    "safety_only_fallcost1_reskl0p005": {
+      "unsafe_pct": 18.55,
+      "fall_pct": 0.0,
+      "p95_v": 1.096,
+      "mpjpe_mm": 119.4,
+      "res_norm": 0.12,
+      "ep_len": 135.9
+    }
+  },
+  "full_dr_push": {
+    "lagrangian": {
+      "unsafe_pct": 1.76,
+      "fall_pct": 0.0,
+      "p95_v": 0.427,
+      "mpjpe_mm": 132.4,
+      "res_norm": 0.66,
+      "ep_len": 157.9
+    },
+    "reward_only": {
+      "unsafe_pct": 2.73,
+      "fall_pct": 0.2,
+      "p95_v": 0.621,
+      "mpjpe_mm": 123.1,
+      "res_norm": 0.47,
+      "ep_len": 156.7
+    },
+    "safety_only_old": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 100.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 163.6,
+      "res_norm": 12.61,
+      "ep_len": 15.9
+    },
+    "safety_only_fallcost1_1500": {
+      "unsafe_pct": 0.39,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 449.2,
+      "res_norm": 2.6,
+      "ep_len": 159.6
+    },
+    "safety_only_fallcost1_pelvis30cm": {
+      "unsafe_pct": 0.0,
+      "fall_pct": 0.0,
+      "p95_v": 0.0,
+      "mpjpe_mm": 135.8,
+      "res_norm": 8.8,
+      "ep_len": 160.0
+    },
+    "safety_only_fallcost1_reskl0p0005": {
+      "unsafe_pct": 3.12,
+      "fall_pct": 0.39,
+      "p95_v": 0.508,
+      "mpjpe_mm": 240.0,
+      "res_norm": 0.26,
+      "ep_len": 156.1
+    },
+    "safety_only_fallcost1_reskl0p001": {
+      "unsafe_pct": 5.08,
+      "fall_pct": 0.2,
+      "p95_v": 0.701,
+      "mpjpe_mm": 178.0,
+      "res_norm": 0.21,
+      "ep_len": 154.0
+    },
+    "safety_only_fallcost1_reskl0p005": {
+      "unsafe_pct": 21.09,
+      "fall_pct": 0.2,
+      "p95_v": 1.231,
+      "mpjpe_mm": 136.5,
+      "res_norm": 0.12,
+      "ep_len": 136.5
+    }
+  }
+}
